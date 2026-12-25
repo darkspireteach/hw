@@ -493,10 +493,16 @@ function tableQueue(s,id,exclude){
    days: Aspen is brought up to date every few days, and anything older is
    handled there. Late work keeps the rest, folded. Weekends don't count. */
 const OWED_DAYS=3;
+/* A school day is one with a record in any class, so a break uses none of the
+   three up (build 91: on 4 Jan the whole of the week before the break was
+   gone). Never fewer than three weekdays. */
 function owedSince(){
   const d=new Date();let n=0;
   while(n<OWED_DAYS){d.setDate(d.getDate()-1);const w=d.getDay();if(w>0&&w<6)n++}
-  return iso(d.getFullYear(),d.getMonth()+1,d.getDate());
+  const back=iso(d.getFullYear(),d.getMonth()+1,d.getDate()),now=today();
+  const days=[...new Set(S.sections.flatMap(s=>s.items.map(x=>x.date)))].filter(x=>x<now).sort();
+  const third=days[Math.max(days.length-OWED_DAYS,0)];
+  return third&&third<back?third:back;
 }
 /* What Clear highlights clears: rescores not yet in Aspen (yellow on the
    sheet), and assignments made from build 90 not yet in Aspen (a grey heading). */
@@ -2000,7 +2006,7 @@ VIEWS.sync=function(){
   bar('');
 };
 function saveCfg(){
-  S.cfg={url:($('url').value||'').trim(),token:($('tok').value||'').trim()};
+  Object.assign(S.cfg,{url:($('url').value||'').trim(),token:($('tok').value||'').trim()});
   save();go('home');
   if(S.cfg.url&&S.cfg.token)syncAll();
 }
@@ -2063,23 +2069,23 @@ async function syncOne(id,quiet,full){
   }
 
   const key=st=>`${st.last.trim().toLowerCase()}|${st.first.trim().toLowerCase()}`;
-  const kk={};s.students.forEach(st=>kk[st.id]=key(st));
   const roster=act(s).slice().sort(byName).map(st=>({last:st.last,first:st.first,
     seat:seatName(st),full:fullSeat(st)}));
   const allIds=full?closedHws(s).map(h=>h.id):null;
   const pack=x=>{
     const o={id:x.id,kind:x.kind,date:x.date,iso:x.date,label:when(x.date)};
-    if(x.kind==='session'){o.attendance={};act(s).forEach(st=>o.attendance[kk[st.id]]=x.attendance[st.id]||'P')}
+    if(x.kind==='session'){o.attendance={};s.students.forEach(st=>{   // someone who left: only what was marked
+      const a=x.attendance[st.id]||(st.out?'':'P');if(a)o.attendance[key(st)]=a})}
     else{o.title=nameOnly(x);o.code=x.code||'';o.fresh=x.inAspen===false;o.scores={};
       s.students.forEach(st=>{const v=x.scores[st.id];
-        if(v)o.scores[kk[st.id]]={val:v.val,code:v.code,rev:v.rev,sent:!!v.sent}})}
+        if(v)o.scores[key(st)]={val:v.val,code:v.code,rev:v.rev,sent:!!v.sent}})}
     return o;
   };
 
   const batches=[];
   for(let i=0;i<pend.length;i+=CHUNK)batches.push(pend.slice(i,i+CHUNK));
   V.err=V.ok=null;
-  let sentCount=0,matched='',unmatched=0,tries=0;
+  let sentCount=0,matched='',unmatched=0,tries=0,changed=false;
 
   V.sending=true;
   for(let b=0;b<batches.length;b++){
@@ -2087,8 +2093,8 @@ async function syncOne(id,quiet,full){
       ? `Sending ${sentCount+batches[b].length} of ${pend.length}…`
       : `Sending ${pend.length}…`;
     render();
-    const payload={token:c.token,full,section:s.name,idx:S.sections.indexOf(s),students:roster,
-      items:batches[b].map(pack)};
+    const items=batches[b].map(pack);
+    const payload={token:c.token,full,section:s.name,idx:S.sections.indexOf(s),students:roster,items};
     if(full){payload.allIds=allIds;payload.last=(b===batches.length-1)}
     try{
       const r=await fetch(c.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -2109,7 +2115,8 @@ async function syncOne(id,quiet,full){
         save();render();return;
       }
       tries=0;
-      batches[b].forEach(x=>x.synced=true);
+      // one changed while it was being sent has not been sent
+      batches[b].forEach((x,i)=>{x.synced=JSON.stringify(pack(x))===JSON.stringify(items[i]);if(!x.synced)changed=true});
       sentCount+=batches[b].length;
       matched=d.matched||matched;
       unmatched=(d.unmatched&&d.unmatched.length)||unmatched;
@@ -2128,6 +2135,7 @@ async function syncOne(id,quiet,full){
   const keep=V.sid;V.sid=s.id;
   V.ok=`Sent ${sentCount} · ${matched} students`+(unmatched?` · ${unmatched} unmatched`:'');
   save();V.sid=keep;render();
+  if(changed)syncSection(s.id,true);
 }
 
 function markSentFor(id){
@@ -2169,12 +2177,12 @@ VIEWS.backup=function(){
 const WEEK=7*24*60*60*1000;
 /* Bump on every release. A home-screen app caches its page separately from
    Safari and will happily run an old build for hours, so make it say which. */
-const BUILD='2026-11-24 · 90';
+const BUILD='2026-12-25 · 91';
 /* The Code.gs this build was written against, and the one the sheet last
    answered with. Every reply carries its version from hw-64 on; a reply with
    none is from an older script. Shown beside any error, so a deployment that
    is out of step names itself. */
-const SCRIPT_WANTED='hw-90';
+const SCRIPT_WANTED='hw-91';
 var script=(()=>{try{return localStorage.getItem('hw:script')||''}catch(e){return ''}})();
 /* Read a reply as data, and when it isn't, say what came instead. Google
    answers some requests with a web page of its own (sign-in, authorization
